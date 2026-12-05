@@ -1,0 +1,21 @@
+# Dependências e builds do Vite/React
+node_modules/
+dist/
+dist-ssr/
+build/
+coverage/
+*.local
+*.log
+
+# Variáveis de ambiente e segredos (dev e prd)
+.env
+.env.local
+.env.dev
+.env.prd
+!.env.example
+!.env.dev.example
+!.env.prd.example
+
+# Sistema operacional e editores
+.DS_Store
+Thumbs.db
