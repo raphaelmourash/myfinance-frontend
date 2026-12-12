@@ -1,9 +1,9 @@
-import { useState } from 'react'
-import { Ban, History, Pencil, Plus, Power, Trash2, Wallet } from 'lucide-react'
-import { Badge, Button, Card, ConfirmDialog, DataTable, EmptyState, IconButton, Input, Modal, MoneyInput, PageHeader, PageLoader, Select } from '../../components/ui'
+import { useEffect, useState } from 'react'
+import { AlertTriangle, Ban, History, Pencil, Plus, Power, Trash2, Wallet } from 'lucide-react'
+import { Badge, Button, Card, DataTable, EmptyState, IconButton, Input, Modal, MoneyInput, PageHeader, PageLoader, Select } from '../../components/ui'
 import { useRefData } from '../../contexts/RefDataContext'
 import { useToast } from '../../contexts/ToastContext'
-import { accountsApi, errorMessage, transactionsApi } from '../../services/api'
+import { accountsApi, errorDetails, errorMessage, transactionsApi } from '../../services/api'
 import { ACCOUNT_TYPES, accountTypeLabel } from '../../utils/constants'
 import { brl, fmtDate, fromCents, toCents } from '../../utils/format'
 import { useFetch } from '../../hooks/useFetch'
@@ -99,20 +99,199 @@ function Statement({ account, onClose }) {
   )
 }
 
+function DeleteAccountModal({ account, onClose, onConfirmDelete, onDeactivate, onOpenStatement, busy }) {
+  const [depInfo, setDepInfo] = useState(null)
+  const [loadingDep, setLoadingDep] = useState(false)
+  const [depError, setDepError] = useState(null)
+
+  useEffect(() => {
+    if (!account) {
+      setDepInfo(null)
+      setDepError(null)
+      return
+    }
+
+    let cancelled = false
+    setLoadingDep(true)
+    setDepError(null)
+
+    accountsApi.dependencies(account.id)
+      .then((info) => {
+        if (!cancelled) setDepInfo(info)
+      })
+      .catch((err) => {
+        if (!cancelled) setDepError(errorMessage(err, 'Não foi possível consultar os vínculos da conta.'))
+      })
+      .finally(() => {
+        if (!cancelled) setLoadingDep(false)
+      })
+
+    return () => {
+      cancelled = true
+    }
+  }, [account])
+
+  if (!account) return null
+
+  const deps = depInfo?.dependencies || {}
+  const txCount = deps.transactionsCount ?? 0
+  const recCount = deps.recurringCount ?? 0
+  const goalCount = deps.goalEntriesCount ?? 0
+  const hasDependencies = (depInfo?.totalDependencies ?? 0) > 0 || txCount > 0 || recCount > 0 || goalCount > 0
+  const balanceCents = toCents(account.currentBalance)
+  const isActive = account.status === 'active'
+
+  return (
+    <Modal
+      open
+      onClose={busy ? undefined : onClose}
+      title="Excluir conta"
+      footer={
+        <>
+          <Button variant="secondary" onClick={onClose} disabled={busy}>Cancelar</Button>
+          {hasDependencies && isActive && (
+            <Button variant="secondary" onClick={() => onDeactivate(account)} disabled={busy}>
+              Desativar conta
+            </Button>
+          )}
+          {!hasDependencies && (
+            <Button tone="danger" onClick={onConfirmDelete} loading={busy} disabled={loadingDep}>
+              Excluir conta
+            </Button>
+          )}
+        </>
+      }
+    >
+      <div className="space-y-3 text-sm">
+        <p>
+          Deseja excluir permanentemente a conta <strong>"{account.name}"</strong>?
+        </p>
+
+        {loadingDep && (
+          <p className="text-xs text-muted">Verificando lançamentos e vínculos desta conta...</p>
+        )}
+
+        {depError && (
+          <div className="rounded-lg border border-line p-3 text-xs text-expense">
+            {depError}
+          </div>
+        )}
+
+        {!loadingDep && hasDependencies && (
+          <div className="rounded-lg border border-amber-500/40 bg-amber-500/10 p-3 space-y-2">
+            <div className="flex items-start gap-2 font-medium text-amber-700 dark:text-amber-300">
+              <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" />
+              <span>Esta conta possui vínculos financeiros e não pode ser excluída definitivamente.</span>
+            </div>
+            <ul className="list-disc pl-5 text-xs space-y-1">
+              <li>Lançamentos / transferências vinculados: <strong>{txCount}</strong></li>
+              <li>Regras recorrentes vinculadas: <strong>{recCount}</strong></li>
+              <li>Movimentações de metas vinculadas: <strong>{goalCount}</strong></li>
+            </ul>
+            <p className="text-xs text-muted">
+              Para preservar o histórico financeiro, mantenha a conta <strong>Inativa</strong> ou mova/remova os registros vinculados antes de excluir.
+            </p>
+            <div className="pt-1 flex flex-wrap gap-2">
+              <Button
+                size="sm"
+                variant="secondary"
+                icon={History}
+                onClick={() => {
+                  const target = account
+                  onClose()
+                  onOpenStatement(target)
+                }}
+              >
+                Ver movimentações
+              </Button>
+            </div>
+          </div>
+        )}
+
+        {!loadingDep && !hasDependencies && (
+          <div className="rounded-lg border border-line p-3 text-xs text-muted space-y-1">
+            <p>Nenhum lançamento ou recorrência vinculada foi encontrado nesta conta.</p>
+            {balanceCents !== 0 && (
+              <p className="text-amber-700 dark:text-amber-300">
+                Atenção: esta conta exibe saldo de <strong>{brl(account.currentBalance)}</strong>.
+              </p>
+            )}
+            {!isActive && (
+              <p>Esta conta já está marcacada como <strong>Inativa</strong>.</p>
+            )}
+          </div>
+        )}
+      </div>
+    </Modal>
+  )
+}
+
+function ConflictModal({ conflict, onClose, onOpenStatement, onDeactivate }) {
+  if (!conflict) return null
+  const { account, message, details } = conflict
+  const deps = details?.dependencies || {}
+
+  return (
+    <Modal
+      open
+      onClose={onClose}
+      title="Exclusão bloqueada por vínculos (409)"
+      footer={
+        <>
+          <Button variant="secondary" onClick={onClose}>Fechar</Button>
+          {account && account.status === 'active' && (
+            <Button onClick={() => onDeactivate(account)}>Manter conta inativa</Button>
+          )}
+        </>
+      }
+    >
+      <div className="space-y-3 text-sm">
+        <p>{message}</p>
+        {details?.dependencies && (
+          <ul className="list-disc pl-5 text-xs space-y-1">
+            <li>Lançamentos / transferências: <strong>{deps.transactionsCount ?? 0}</strong></li>
+            <li>Regras recorrentes: <strong>{deps.recurringCount ?? 0}</strong></li>
+            <li>Movimentações de metas: <strong>{deps.goalEntriesCount ?? 0}</strong></li>
+          </ul>
+        )}
+        {account && (
+          <div className="pt-1">
+            <Button
+              size="sm"
+              variant="secondary"
+              icon={History}
+              onClick={() => {
+                onClose()
+                onOpenStatement(account)
+              }}
+            >
+              Ver movimentações da conta
+            </Button>
+          </div>
+        )}
+      </div>
+    </Modal>
+  )
+}
+
 export default function Accounts() {
   const { accounts, loading, refresh } = useRefData()
   const toast = useToast()
   const [editing, setEditing] = useState(null) // null | 'new' | account
   const [statement, setStatement] = useState(null)
   const [toDelete, setToDelete] = useState(null)
+  const [conflict, setConflict] = useState(null)
   const [busy, setBusy] = useState(false)
 
   const total = accounts.filter((a) => a.status === 'active').reduce((s, a) => s + toCents(a.currentBalance), 0)
 
-  const toggleStatus = async (acc) => {
+  const toggleStatus = async (acc, forceStatus = null) => {
+    const nextStatus = forceStatus ?? (acc.status === 'active' ? 'inactive' : 'active')
     try {
-      await accountsApi.update(acc.id, { status: acc.status === 'active' ? 'inactive' : 'active' })
-      toast.success(acc.status === 'active' ? 'Conta desativada.' : 'Conta reativada.')
+      await accountsApi.update(acc.id, { status: nextStatus })
+      toast.success(nextStatus === 'inactive' ? 'Conta desativada.' : 'Conta reativada.')
+      setToDelete(null)
+      setConflict(null)
       refresh()
     } catch (err) {
       toast.error(errorMessage(err))
@@ -120,16 +299,23 @@ export default function Accounts() {
   }
 
   const remove = async () => {
+    if (!toDelete) return
+    const targetAccount = toDelete
     setBusy(true)
     try {
-      await accountsApi.remove(toDelete.id)
+      await accountsApi.remove(targetAccount.id)
       toast.success('Conta excluída.')
       setToDelete(null)
       refresh()
     } catch (err) {
-      // RN016: conta com movimentações só pode ser desativada.
-      toast.error(errorMessage(err))
+      const msg = errorMessage(err)
+      const details = errorDetails(err)
       setToDelete(null)
+      if (err?.response?.status === 409 || details) {
+        setConflict({ account: targetAccount, message: msg, details })
+      } else {
+        toast.error(msg)
+      }
     } finally {
       setBusy(false)
     }
@@ -179,14 +365,19 @@ export default function Accounts() {
 
       {editing && <AccountForm account={editing === 'new' ? null : editing} onClose={() => setEditing(null)} onSaved={() => { setEditing(null); refresh() }} />}
       {statement && <Statement account={statement} onClose={() => setStatement(null)} />}
-      <ConfirmDialog
-        open={Boolean(toDelete)}
+      <DeleteAccountModal
+        account={toDelete}
         onClose={() => setToDelete(null)}
-        onConfirm={remove}
-        loading={busy}
-        title="Excluir conta"
-        confirmLabel="Excluir conta"
-        message={`Excluir "${toDelete?.name}"? Contas com movimentações não podem ser excluídas — nesse caso, desative a conta para preservar o histórico.`}
+        onConfirmDelete={remove}
+        onDeactivate={(acc) => toggleStatus(acc, 'inactive')}
+        onOpenStatement={(acc) => setStatement(acc)}
+        busy={busy}
+      />
+      <ConflictModal
+        conflict={conflict}
+        onClose={() => setConflict(null)}
+        onOpenStatement={(acc) => setStatement(acc)}
+        onDeactivate={(acc) => toggleStatus(acc, 'inactive')}
       />
     </>
   )

@@ -47,6 +47,11 @@ export function errorMessage(err, fallback = 'Não foi possível concluir a oper
   return err?.message || fallback
 }
 
+/** Extrai detalhes estruturados (ex.: payload do erro 409) quando disponíveis. */
+export function errorDetails(err) {
+  return err?.response?.data?.details ?? null
+}
+
 const data = (p) => p.then((r) => r.data)
 
 export const authApi = {
@@ -62,6 +67,7 @@ export const authApi = {
 
 export const accountsApi = {
   list: () => data(api.get('/accounts')),
+  dependencies: (id) => data(api.get(`/accounts/${id}/dependencies`)),
   create: (body) => data(api.post('/accounts', body)),
   update: (id, body) => data(api.put(`/accounts/${id}`, body)),
   remove: (id) => data(api.delete(`/accounts/${id}`)),
